@@ -1,0 +1,37 @@
+[package]
+name = "harness"
+version = "0.1.0"
+edition = "2021"
+description = "A native desktop interface for coding agents (Claude Code, Codex, OpenCode)"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flume = "0.11"
+dirs = "5"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+which = "6"
+gpui-kit = "1"
+ureq = { version = "2", features = ["json"] }
+semver = "1"
+self-replace = "1"
+
+# Compile Metal shaders at runtime: recent Xcode releases ship without the Metal
+# toolchain, which would otherwise be needed at build time.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform_macos = { version = "=0.3.0", features = ["runtime_shaders"] }
+
+# Fast release builds: no LTO and parallel codegen. LTO + codegen-units=1 shrank the
+# binary a little but made every release build several times slower.
+[profile.release]
+strip = true
+
+[profile.dev]
+# Full debug info for every dependency made a 1 GB binary that was slow to link.
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
