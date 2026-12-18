@@ -4,14 +4,14 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use chrono::Utc;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, Textarea, TextareaState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{h_flex, v_flex, window_border, Icon, IconName, Sizable, TitleBar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use uuid::Uuid;
 
-use crate::harness::{self, AgentEvent, HarnessKind, RunningTurn, TurnRequest};
+use crate::harness::{self, AgentEvent, HarnessKind, PermissionMode, RunningTurn, TurnRequest};
 use crate::store::{title_from_prompt, Message, Store, Thread};
 use crate::theme::{self, c, hsla, tint};
 use crate::update::{self, Release};
@@ -36,10 +36,7 @@ pub struct HarnessApp {
     installed: HashMap<HarnessKind, bool>,
     running: HashMap<Uuid, RunningTurn>,
     picker_open: bool,
-    adding_project: bool,
-    project_error: Option<String>,
     composer: Entity<TextareaState>,
-    path_input: Entity<InputState>,
     scroll: ScrollHandle,
     update: UpdateState,
     _subscriptions: Vec<Subscription>,
@@ -54,19 +51,11 @@ impl HarnessApp {
                 .submit_on_enter(true)
                 .placeholder("Ask the agent to build, fix or explain anything…")
         });
-        let path_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("/path/to/project")
-        });
 
         let subscriptions = vec![
             cx.subscribe_in(&composer, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { shift: false, .. } = event {
                     this.send(window, cx);
-                }
-            }),
-            cx.subscribe_in(&path_input, window, |this, _, event: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = event {
-                    this.submit_project_path(window, cx);
                 }
             }),
         ];
@@ -91,10 +80,7 @@ impl HarnessApp {
             installed,
             running: HashMap::new(),
             picker_open: false,
-            adding_project: false,
-            project_error: None,
             composer,
-            path_input,
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
@@ -285,29 +271,12 @@ impl HarnessApp {
         cx.notify();
     }
 
-    fn submit_project_path(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let raw = self.path_input.read(cx).value().trim().to_string();
-        if raw.is_empty() {
-            return;
-        }
-        let path = expand_home(&raw);
-        if !path.is_dir() {
-            self.project_error = Some("This folder does not exist".into());
-            cx.notify();
-            return;
-        }
-        let path = path.canonicalize().unwrap_or(path);
-        self.add_project(path, cx);
-        self.path_input.update(cx, |s, cx| s.set_value("", window, cx));
-    }
-
     fn add_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let path = path.canonicalize().unwrap_or(path);
         let id = self.store.add_project(path);
         self.store.save();
         self.selected_project = Some(id);
         self.selected_thread = None;
-        self.adding_project = false;
-        self.project_error = None;
         cx.notify();
     }
 
@@ -362,6 +331,7 @@ impl HarnessApp {
             }
         };
 
+        let permission = self.store.permission;
         let thread = self.store.thread_mut(thread_id).expect("thread exists");
         thread.messages.push(Message::User(prompt.clone()));
         thread.updated_at = Utc::now();
@@ -370,6 +340,7 @@ impl HarnessApp {
             cwd: project.path.clone(),
             prompt,
             model: thread.model.clone(),
+            permission,
             session_id: thread.session_id.clone(),
         };
         self.store.save();
@@ -569,18 +540,10 @@ impl HarnessApp {
                     .pb_1()
                     .justify_between()
                     .child(section_label("Projects"))
-                    .child(icon_button("add-project", IconName::Plus).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.adding_project = !this.adding_project;
-                            this.project_error = None;
-                            if this.adding_project {
-                                this.path_input.read(cx).focus_handle(cx).focus(window, cx);
-                            }
-                            cx.notify();
-                        },
-                    ))),
+                    .child(icon_button("add-project", IconName::Plus).on_click(
+                        cx.listener(|this, _, _, cx| this.browse_for_project(cx)),
+                    )),
             )
-            .when(self.adding_project, |d| d.child(self.render_add_project(cx)))
             .child(
                 div()
                     .id("sidebar-scroll")
@@ -588,7 +551,7 @@ impl HarnessApp {
                     .overflow_y_scroll()
                     .px_2()
                     .child(list)
-                    .when(self.store.projects.is_empty() && !self.adding_project, |d| {
+                    .when(self.store.projects.is_empty(), |d| {
                         d.child(
                             div()
                                 .px_2()
@@ -629,37 +592,6 @@ impl HarnessApp {
                                 d.child(div().text_color(c(theme::TEXT_FAINT)).child("not installed"))
                             })
                     })),
-            )
-    }
-
-    fn render_add_project(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .mx_2()
-            .mb_2()
-            .p_2()
-            .gap_2()
-            .rounded_lg()
-            .bg(c(theme::SURFACE))
-            .border_1()
-            .border_color(c(theme::BORDER))
-            .child(Input::new(&self.path_input).small())
-            .when_some(self.project_error.clone(), |d, err| {
-                d.child(div().text_xs().text_color(c(theme::DANGER)).child(err))
-            })
-            .child(
-                h_flex()
-                    .gap_2()
-                    .justify_end()
-                    .child(
-                        pill_button("browse", "Browse…", false)
-                            .on_click(cx.listener(|this, _, _, cx| this.browse_for_project(cx))),
-                    )
-                    .child(
-                        pill_button("add", "Add", true)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.submit_project_path(window, cx)
-                            })),
-                    ),
             )
     }
 
@@ -882,6 +814,31 @@ impl HarnessApp {
             .child(div().text_color(c(theme::TEXT_FAINT)).child(model_label.to_string()))
             .child(Icon::new(IconName::ChevronDown).size_3());
 
+        // Click cycles Read only → Auto edit → Full access. Applies to the next turn.
+        let permission = self.store.permission;
+        let permission_color = match permission {
+            PermissionMode::ReadOnly => theme::TEXT_FAINT,
+            PermissionMode::AutoEdit => theme::SUCCESS,
+            PermissionMode::FullAccess => theme::DANGER,
+        };
+        let permission_button = h_flex()
+            .id("permission-mode")
+            .h(px(28.))
+            .px_2p5()
+            .gap_1p5()
+            .rounded_full()
+            .cursor_pointer()
+            .text_xs()
+            .text_color(c(theme::TEXT_MUTED))
+            .hover(|d| d.bg(c(theme::SURFACE_HOVER)).text_color(c(theme::TEXT)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.store.permission = this.store.permission.next();
+                this.store.save();
+                cx.notify();
+            }))
+            .child(div().size(px(7.)).rounded_full().bg(c(permission_color)))
+            .child(div().font_weight(FontWeight::MEDIUM).child(permission.label()));
+
         v_flex()
             .w_full()
             .max_w(px(760.))
@@ -917,7 +874,7 @@ impl HarnessApp {
                             .pb_2()
                             .pt_1()
                             .justify_between()
-                            .child(picker_button)
+                            .child(h_flex().gap_1().child(picker_button).child(permission_button))
                             .child(send_button),
                     ),
             )
@@ -1067,28 +1024,6 @@ fn icon_button(id: &'static str, icon: IconName) -> Stateful<Div> {
         .child(Icon::new(icon).size_4())
 }
 
-/// GPUI panics if a hover style is set twice, so variants are chosen here, once.
-fn pill_button(id: &'static str, label: &'static str, primary: bool) -> Stateful<Div> {
-    let base = div()
-        .id(id)
-        .px_3()
-        .py_1()
-        .rounded_md()
-        .cursor_pointer()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .child(label);
-    if primary {
-        base.bg(c(theme::TEXT))
-            .text_color(c(theme::BG_MAIN))
-            .hover(|d| d.opacity(0.9))
-    } else {
-        base.bg(c(theme::SURFACE_HOVER))
-            .text_color(c(theme::TEXT))
-            .hover(|d| d.bg(c(theme::SELECTED)))
-    }
-}
-
 fn section_label(text: &'static str) -> impl IntoElement {
     div()
         .text_xs()
@@ -1117,13 +1052,4 @@ fn truncate(s: &str, max: usize) -> String {
     } else {
         format!("{}…", s.chars().take(max).collect::<String>())
     }
-}
-
-fn expand_home(raw: &str) -> PathBuf {
-    if let Some(rest) = raw.strip_prefix("~") {
-        if let Some(home) = dirs::home_dir() {
-            return home.join(rest.trim_start_matches(['/', '\\']));
-        }
-    }
-    PathBuf::from(raw)
 }

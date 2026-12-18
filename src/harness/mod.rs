@@ -82,12 +82,44 @@ impl HarnessKind {
     }
 }
 
+/// What the agent may do without asking. Harnesses run headless, so there is
+/// no way to approve an action mid-turn: anything outside the mode is denied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum PermissionMode {
+    /// Read and plan only; no edits, no commands.
+    ReadOnly,
+    /// Edit files in the project; shell commands are denied.
+    #[default]
+    AutoEdit,
+    /// Edit files and run any command (git, cargo, network...) without asking.
+    FullAccess,
+}
+
+impl PermissionMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::ReadOnly => "Read only",
+            Self::AutoEdit => "Auto edit",
+            Self::FullAccess => "Full access",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::ReadOnly => Self::AutoEdit,
+            Self::AutoEdit => Self::FullAccess,
+            Self::FullAccess => Self::ReadOnly,
+        }
+    }
+}
+
 /// One user turn sent to a harness.
 #[derive(Debug, Clone)]
 pub struct TurnRequest {
     pub cwd: PathBuf,
     pub prompt: String,
     pub model: Option<String>,
+    pub permission: PermissionMode,
     /// Harness-side session/thread id to resume, if the thread already has one.
     pub session_id: Option<String>,
 }

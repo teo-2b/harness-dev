@@ -4,14 +4,19 @@ use std::process::Command;
 
 use serde_json::Value;
 
-use super::{str_field, AgentEvent, TurnRequest};
+use super::{str_field, AgentEvent, PermissionMode, TurnRequest};
 
 pub fn command(req: &TurnRequest) -> Command {
     let mut cmd = Command::new(super::program("claude"));
+    let mode = match req.permission {
+        PermissionMode::ReadOnly => "plan",
+        PermissionMode::AutoEdit => "acceptEdits",
+        PermissionMode::FullAccess => "bypassPermissions",
+    };
     // The prompt goes through stdin (see `HarnessKind::prompt_via_stdin`).
     cmd.arg("-p")
         .args(["--output-format", "stream-json", "--verbose"])
-        .args(["--permission-mode", "acceptEdits"]);
+        .args(["--permission-mode", mode]);
     if let Some(model) = &req.model {
         cmd.args(["--model", model]);
     }

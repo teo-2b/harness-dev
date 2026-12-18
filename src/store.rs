@@ -6,7 +6,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::harness::HarnessKind;
+use crate::harness::{HarnessKind, PermissionMode};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
@@ -46,6 +46,8 @@ pub enum Message {
 pub struct Store {
     pub projects: Vec<Project>,
     pub threads: Vec<Thread>,
+    #[serde(default)]
+    pub permission: PermissionMode,
 }
 
 impl Store {

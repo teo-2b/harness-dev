@@ -5,7 +5,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use super::claude::short_path;
-use super::{str_field, AgentEvent, TurnRequest};
+use super::{str_field, AgentEvent, PermissionMode, TurnRequest};
 
 pub fn command(req: &TurnRequest) -> Command {
     let mut cmd = Command::new(super::program("codex"));
@@ -13,7 +13,12 @@ pub fn command(req: &TurnRequest) -> Command {
     if let Some(session) = &req.session_id {
         cmd.args(["resume", session]);
     }
-    cmd.args(["--json", "--full-auto", "--skip-git-repo-check"]);
+    cmd.args(["--json", "--skip-git-repo-check"]);
+    match req.permission {
+        PermissionMode::ReadOnly => cmd.args(["--sandbox", "read-only"]),
+        PermissionMode::AutoEdit => cmd.arg("--full-auto"),
+        PermissionMode::FullAccess => cmd.arg("--dangerously-bypass-approvals-and-sandbox"),
+    };
     if let Some(model) = &req.model {
         cmd.args(["--model", model]);
     }
